@@ -1,0 +1,333 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ──────────────────────────────────────────────────────
+
+enum Role {
+  ADMIN
+  EDITOR
+  AUTHOR
+}
+
+enum ArticleStatus {
+  DRAFT
+  PUBLISHED
+  SCHEDULED
+  ARCHIVED
+}
+
+enum RssSourceStatus {
+  HEALTHY
+  DEGRADED
+  OFFLINE
+  DISABLED
+}
+
+enum AdPosition {
+  LEADERBOARD
+  HEADER_BANNER
+  SIDEBAR_BANNER
+  IN_FEED
+  FOOTER_BANNER
+  MOBILE_BANNER
+}
+
+enum AdStatus {
+  ACTIVE
+  PAUSED
+  SCHEDULED
+  ENDED
+}
+
+enum LogLevel {
+  INFO
+  WARN
+  ERROR
+}
+
+enum FeedLogStatus {
+  SUCCESS
+  PARTIAL
+  FAILED
+}
+
+// ─── Models ─────────────────────────────────────────────────────
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  passwordHash  String
+  name          String
+  role          Role      @default(AUTHOR)
+  avatar        String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  articles      Article[]
+
+  @@map("users")
+}
+
+model Author {
+  id        String   @id @default(cuid())
+  name      String
+  handle    String   @unique
+  avatar    String?
+  bio       String?
+  articles  Int      @default(0)
+  followers Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  articleRecords Article[]
+
+  @@map("authors")
+}
+
+model Category {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  slug        String   @unique
+  description String?
+  articleCount Int     @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  articles    Article[]
+
+  @@map("categories")
+}
+
+model Tag {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  slug      String   @unique
+  createdAt DateTime @default(now())
+
+  articles  ArticleTag[]
+
+  @@map("tags")
+}
+
+model ArticleTag {
+  articleId String
+  tagId     String
+
+  article   Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  tag       Tag     @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([articleId, tagId])
+  @@map("article_tags")
+}
+
+model Article {
+  id              String        @id @default(cuid())
+  title           String
+  slug            String        @unique
+  excerpt         String?
+  content         String
+  featuredImage   String?
+  readTime        Int           @default(1)
+  status          ArticleStatus @default(DRAFT)
+  isBreaking      Boolean       @default(false)
+  isEditorsPick   Boolean       @default(false)
+  isTrending      Boolean       @default(false)
+  isFeatured      Boolean       @default(false)
+  aiRewritten     Boolean       @default(false)
+  views           Int           @default(0)
+  bookmarks       Int           @default(0)
+
+  // Source attribution (for RSS-imported articles)
+  sourceType      String        @default("MANUAL") // "MANUAL" or "RSS"
+  source          String?
+  sourceUrl       String?
+  originalTitle   String?
+  originalAuthor  String?
+  originalPubDate DateTime?
+  importedAt      DateTime?
+
+  // Relations
+  categoryId      String
+  category        Category      @relation(fields: [categoryId], references: [id])
+  authorId        String?
+  author          Author?       @relation(fields: [authorId], references: [id])
+  userId          String?
+  user            User?         @relation(fields: [userId], references: [id])
+  tags            ArticleTag[]
+  analytics       Analytics[]
+
+  // SEO
+  metaTitle       String?
+  metaDescription String?
+  canonicalUrl    String?
+
+  // Scheduling
+  publishedAt     DateTime?
+  scheduledAt     DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([status, publishedAt])
+  @@index([categoryId])
+  @@index([slug])
+  @@index([source])
+  @@index([isBreaking])
+  @@index([isTrending])
+  @@map("articles")
+}
+
+model RssSource {
+  id              String          @id @default(cuid())
+  name            String
+  url             String          @unique
+  categoryId      String?
+  categoryName    String?
+  enabled         Boolean         @default(true)
+  status          RssSourceStatus @default(HEALTHY)
+  lastFetchAt     DateTime?
+  nextFetchAt     DateTime?
+  articlesImported Int            @default(0)
+  failedImports   Int             @default(0)
+  duplicateCount  Int             @default(0)
+  avgResponseMs   Int             @default(0)
+  uptime          Float           @default(100)
+  lastError       String?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  feedLogs        FeedLog[]
+  importedArticles ImportedArticle[]
+
+  @@map("rss_sources")
+}
+
+model ImportedArticle {
+  id              String    @id @default(cuid())
+  title           String
+  url             String    @unique
+  urlHash         String    @unique
+  summary         String?
+  content         String?
+  featuredImage   String?
+  originalAuthor  String?
+  language        String    @default("en")
+  publishedAt     DateTime?
+  importedAt      DateTime  @default(now())
+  processed       Boolean   @default(false)
+  articleId       String?
+
+  rssSourceId     String
+  rssSource       RssSource @relation(fields: [rssSourceId], references: [id], onDelete: Cascade)
+
+  @@index([rssSourceId])
+  @@index([processed])
+  @@index([urlHash])
+  @@map("imported_articles")
+}
+
+model Advertisement {
+  id          String     @id @default(cuid())
+  name        String
+  advertiser  String?
+  position    AdPosition
+  status      AdStatus   @default(ACTIVE)
+  content     String?
+  imageUrl    String?
+  linkUrl     String?
+  budget      Float      @default(0)
+  spent       Float      @default(0)
+  impressions Int        @default(0)
+  clicks      Int        @default(0)
+  ctr         Float      @default(0)
+  startDate   DateTime?
+  endDate     DateTime?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@map("advertisements")
+}
+
+model Setting {
+  id    String @id @default(cuid())
+  key   String @unique
+  value String
+  type  String @default("string")
+
+  @@map("settings")
+}
+
+model Media {
+  id          String   @id @default(cuid())
+  filename    String
+  url         String
+  publicId    String?
+  mimeType    String
+  size        Int
+  width       Int?
+  height      Int?
+  alt         String?
+  createdAt   DateTime @default(now())
+
+  @@map("media")
+}
+
+model Analytics {
+  id        String   @id @default(cuid())
+  articleId String
+  article   Article  @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  views     Int      @default(0)
+  date      DateTime @default(now()) @db.Date
+
+  @@unique([articleId, date])
+  @@index([date])
+  @@map("analytics")
+}
+
+model NewsletterSubscriber {
+  id          String    @id @default(cuid())
+  email       String    @unique
+  verified    Boolean   @default(false)
+  verifyToken String?
+  subscribedAt DateTime @default(now())
+  unsubscribedAt DateTime?
+
+  @@map("newsletter_subscribers")
+}
+
+model SystemLog {
+  id        String   @id @default(cuid())
+  level     LogLevel
+  message   String
+  service   String
+  metadata  String?
+  count     Int      @default(1)
+  createdAt DateTime @default(now())
+
+  @@index([level])
+  @@index([createdAt])
+  @@map("system_logs")
+}
+
+model FeedLog {
+  id            String        @id @default(cuid())
+  rssSourceId   String
+  rssSource     RssSource     @relation(fields: [rssSourceId], references: [id], onDelete: Cascade)
+  status        FeedLogStatus
+  articlesFound Int           @default(0)
+  articlesNew   Int           @default(0)
+  duplicates    Int           @default(0)
+  errors        Int           @default(0)
+  responseMs    Int           @default(0)
+  errorMessage  String?
+  createdAt     DateTime      @default(now())
+
+  @@index([rssSourceId])
+  @@index([createdAt])
+  @@map("feed_logs")
+}
